@@ -14,11 +14,18 @@ using namespace std;
 namespace fs = std::filesystem;
 
 
+struct Session
+{
+    string username;
+    string clientIP;
+    bool loggedIn = false;
+};
 
 struct ClientConnection
 {
     int socket;
     string receiveBuffer;
+    Session session;
 };
 
 bool readLine(ClientConnection& client, string& line);
@@ -117,7 +124,9 @@ int main (int argc, char* argv[])
 
         cout << "Client connected: " << clientIP << endl;
 
-        ClientConnection client{clientSocket, ""}; // erstellen ClientConnection var, clientSocket -> socket vom verbundenen client, "" -> leerer empfangsbuffer
+        ClientConnection client{clientSocket, "", Session{}}; // erstellen ClientConnection var, clientSocket -> socket vom verbundenen client, "" -> leerer empfangsbuffer, Session starten
+        
+        client.session.clientIP = clientIP;
 
         while (true)
         {
@@ -130,6 +139,14 @@ int main (int argc, char* argv[])
             }
 
             cout << "Received command: " << command << endl;
+
+            if(command != "LOGIN" && command != "QUIT" && !client.session.loggedIn)
+            {
+                cerr << "Error executing command: User not logged in!" << endl;
+
+                sendResponse(client.socket, "ERR\n");
+                continue;
+            }
 
             if (command == "SEND")
             {
@@ -164,6 +181,19 @@ int main (int argc, char* argv[])
                 {
                     cerr << "Error handling DEL command!" << endl;
                     break;
+                }
+            }
+
+            else if (command == "LOGIN")
+            {
+                if(!client.session.loggedIn)
+                {
+                    // login
+                }
+                else
+                {
+                    cerr << "Error using LOGIN command, User already logged in!" << endl;
+                    sendResponse(client.socket, "ERR\n");
                 }
             }
 
@@ -273,16 +303,13 @@ bool readLine(ClientConnection& client, string& line)
 
 bool handleSend(ClientConnection& client, const string& spoolDirectory)
 {
-    string sender;
+    string sender = client.session.username;
     string receiver;
     string subject;
     string message;
     string line;
 
-    if (!readLine(client, sender)) 
-    {
-        return false;
-    }
+
     if (!readLine(client, receiver)) 
     {
         return false;
@@ -325,7 +352,7 @@ bool handleSend(ClientConnection& client, const string& spoolDirectory)
         return true;
     };
 
-    if (!isValidUsername(sender) || !isValidUsername(receiver) || subject.empty() || subject.length() > 80)
+    if (!isValidUsername(receiver) || subject.empty() || subject.length() > 80)
     {
         return sendResponse(client.socket, "ERR\n");
     }
@@ -379,17 +406,8 @@ bool handleSend(ClientConnection& client, const string& spoolDirectory)
 
 bool handleList(ClientConnection& client, const string& spoolDirectory)
 {
-    string username;
+    string username = client.session.username;
 
-    if (!readLine(client, username))
-    {
-        return false;
-    }
-
-    if (username.empty() || username.length() > 8)
-    {
-        return sendResponse(client.socket, "0\n");
-    }
 
     for (char c : username)
     {
@@ -444,30 +462,12 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
 
 bool handleRead(ClientConnection& client, const string& spoolDirectory)
 {
-    string username;
+    string username = client.session.username;
     string numberLine;
-
-    if (!readLine(client, username))
-    {
-        return false;
-    }
 
     if (!readLine(client, numberLine))
     {
         return false;
-    }
-
-    if (username.empty() || username.length() > 8)
-    {
-        return sendResponse(client.socket, "ERR\n");
-    }
-
-    for (char c : username)
-    {
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-        {
-            return sendResponse(client.socket, "ERR\n");
-        }
     }
 
     if (numberLine.empty())
@@ -533,30 +533,12 @@ bool handleRead(ClientConnection& client, const string& spoolDirectory)
 
 bool handleDelete(ClientConnection& client, const string& spoolDirectory)
 {
-    string username;
+    string username = client.session.username;
     string numberLine;
-
-    if (!readLine(client, username))
-    {
-        return false;
-    }
 
     if (!readLine(client, numberLine))
     {
         return false;
-    }
-
-    if (username.empty() || username.length() > 8)
-    {
-        return sendResponse(client.socket, "ERR\n");
-    }
-
-    for (char c : username)
-    {
-        if(!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-        {
-            return sendResponse(client.socket, "ERR\n");
-        }
     }
 
     if (numberLine.empty())
