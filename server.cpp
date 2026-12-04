@@ -4,6 +4,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <cerrno>
+#include <thread>
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -34,6 +35,7 @@ struct ClientConnection
 bool readLine(ClientConnection& client, string& line);
 bool sendAll(int clientSocket, const string& data);
 bool sendResponse(int clientSocket, const string& response);
+bool isValidUsername(const string& username);
 
 bool handleLogin(ClientConnection& client);
 bool handleSend(ClientConnection& client, const string& spoolDirectory);
@@ -151,7 +153,7 @@ int main (int argc, char* argv[])
                 cerr << "Error executing command: User not logged in!" << endl;
 
                 sendResponse(client.socket, "ERR\n");
-                continue;
+                break;
             }
 
             if (command == "SEND")
@@ -225,6 +227,7 @@ int main (int argc, char* argv[])
 
     return 0;
 }
+
 
 bool sendAll(int clientSocket, const string& data)
 {
@@ -303,6 +306,24 @@ bool readLine(ClientConnection& client, string& line)
     }
 }
 
+bool isValidUsername(const string& username)
+{
+    if (username.empty() || username.length() > 8)
+    {
+        return false;
+    }
+
+    for (char c : username)
+    {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool handleLogin(ClientConnection& client)
 {
     // Username und Password holen
@@ -320,7 +341,7 @@ bool handleLogin(ClientConnection& client)
     if(client.session.loggedIn)
     {
         cerr << "Error using LOGIN command, User already logged in!" << endl;
-        sendResponse(client.socket, "ERR\n");
+        return sendResponse(client.socket, "ERR\n");
     }
 
     // Check ob die IP schon gesperrt ist
@@ -330,22 +351,9 @@ bool handleLogin(ClientConnection& client)
     }
 
     // Prüfen ob der Username gültig ist
-    bool validUsername = true;
-    if(username.empty() || username.length() > 8) 
+    if (!isValidUsername(username))
     {
-        validUsername = false;
-    }
-    for(char c : username)
-    {
-        if(!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-        {
-            validUsername = false; 
-            break;
-        }
-    }
-    if(!validUsername)
-    {
-        cerr << "ungültiger username" << endl;
+        cerr << "Invalid Username." << endl;
         registerFailedLogin(username, client.session.clientIP);
         return sendResponse(client.socket, "ERR\n");
     }
@@ -399,24 +407,6 @@ bool handleSend(ClientConnection& client, const string& spoolDirectory)
 
         message += line + "\n";
     }
-
-    auto isValidUsername = [](const string& username)
-    {
-        if (username.empty() || username.length() > 8)
-        {
-            return false;
-        }
-
-        for (char c : username)
-        {
-            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    };
 
     if (!isValidUsername(receiver) || subject.empty() || subject.length() > 80)
     {
@@ -475,12 +465,9 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
     string username = client.session.username;
 
 
-    for (char c : username)
+    if (!isValidUsername(username))
     {
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-        {
-            return sendResponse(client.socket, "0\n");
-        }
+        return sendResponse(client.socket, "0\n");
     }
 
     fs::path userDirectory = fs::path(spoolDirectory) / username;
