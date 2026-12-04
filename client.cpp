@@ -214,12 +214,9 @@ bool readMessageNumber(string& number)
 // server responds with OK\n or ERR\n
 bool handleSend(Connection& connection)
 {
-    string sender;
     string receiver;
     string subject;
 
-    cout << "Sender: " << flush;
-    if (!readUsername(sender)) return true;
     cout << "Receiver: " << flush;
     if (!readUsername(receiver)) return true;
 
@@ -254,7 +251,7 @@ bool handleSend(Connection& connection)
     }
 
     // buliding the whole message before it can be sent
-    string request = "SEND\n" + sender + "\n" + receiver + "\n" + subject + "\n" + message + ".\n";
+    string request = "SEND\n" + receiver + "\n" + subject + "\n" + message + ".\n";
 
     if (!sendAll(connection.socket, request)) // send the SEND request
     {
@@ -268,12 +265,7 @@ bool handleSend(Connection& connection)
 // server response: <count of messages of the user (0 if no message or user unknown)>\n<subject 1>\n<subject N>\n 
 bool handleList(Connection& connection)
 {
-    string username; 
-
-    cout << "Username: " << flush;
-    if(!readUsername(username)) return true;
-
-    if(!sendAll(connection.socket, "LIST\n" + username + "\n")) // send LIST request to server
+    if(!sendAll(connection.socket, "LIST\n")) // send LIST request to server
     {
         return false;
     }
@@ -308,16 +300,13 @@ bool handleList(Connection& connection)
 // or ERR\n
 bool handleRead(Connection& connection)
 {
-    string username;
     string number; 
 
-    cout << "Username: " << flush;
-    if(!readUsername(username)) return true; 
     cout << "Message number: " << flush;
     if(!readMessageNumber(number)) return true;
 
     // send READ request to server
-    if(!sendAll(connection.socket, "READ\n" + username + "\n" + number + "\n")) // send actual READ request
+    if(!sendAll(connection.socket, "READ\n" + number + "\n")) // send actual READ request
     {
         return false;
     }
@@ -360,16 +349,13 @@ bool handleRead(Connection& connection)
 // server responds with OK\n or ERR\n
 bool handleDelete(Connection& connection)
 {
-    string username;
     string number; 
 
-    cout << "Username (inbox): " << flush; 
-    if(!readUsername(username)) return true;
     cout << "Number of message to delete: " << flush; 
     if(!readMessageNumber(number)) return true; 
 
     // DELETE request ist sent to server
-    if(!sendAll(connection.socket, "DEL\n" + username + "\n" + number + "\n")) 
+    if(!sendAll(connection.socket, "DEL\n" + number + "\n")) 
     {
         return false; 
     }
