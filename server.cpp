@@ -10,6 +10,9 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 
+#include "ldap_auth.h"
+#include "blacklist.h"
+
 using namespace std;
 namespace fs = std::filesystem;
 
@@ -32,6 +35,7 @@ bool readLine(ClientConnection& client, string& line);
 bool sendAll(int clientSocket, const string& data);
 bool sendResponse(int clientSocket, const string& response);
 
+bool handleLogin(ClientConnection& client);
 bool handleSend(ClientConnection& client, const string& spoolDirectory);
 bool handleList(ClientConnection& client, const string& spoolDirectory);
 bool handleRead(ClientConnection& client, const string& spoolDirectory);
@@ -64,6 +68,8 @@ int main (int argc, char* argv[])
         cerr << "Cannot create mail spool directory: " << e.what() << endl;
         return 1;
     }
+    // nachdem das spool directory erstellt ist, den blacklist file einlesen falls er schon existiert
+    loadBlacklist((fs::path(spoolDirectory) / "blacklist.txt").string());
 
     int serverSocket = socket(AF_INET, SOCK_STREAM, 0); // IPv4, TCP, passendes Protokoll von Betriebssystem gewählt
 
@@ -186,14 +192,10 @@ int main (int argc, char* argv[])
 
             else if (command == "LOGIN")
             {
-                if(!client.session.loggedIn)
+                if(!handleLogin(client))
                 {
-                    // login
-                }
-                else
-                {
-                    cerr << "Error using LOGIN command, User already logged in!" << endl;
-                    sendResponse(client.socket, "ERR\n");
+                    cerr << "Error handling LOGIN command!" << endl;
+                    break;
                 }
             }
 
@@ -300,6 +302,70 @@ bool readLine(ClientConnection& client, string& line)
          }
     }
 }
+
+bool handleLogin(ClientConnection& client)
+{
+    // Username und Password holen
+    string username; 
+    string password;
+    if (!readLine(client, username))
+    {
+        return false;
+    }
+    if (!readLine(client, password))
+    {
+        return false;
+    }
+
+    if(client.session.loggedIn)
+    {
+        cerr << "Error using LOGIN command, User already logged in!" << endl;
+        sendResponse(client.socket, "ERR\n");
+    }
+
+    // Check ob die IP schon gesperrt ist
+    if(isBlocked(client.session.clientIP))
+    {
+        return sendResponse(client.socket, "ERR\n");
+    }
+
+    // Prüfen ob der Username gültig ist
+    bool validUsername = true;
+    if(username.empty() || username.length() > 8) 
+    {
+        validUsername = false;
+    }
+    for(char c : username)
+    {
+        if(!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+        {
+            validUsername = false; 
+            break;
+        }
+    }
+    if(!validUsername)
+    {
+        cerr << "ungültiger username" << endl;
+        registerFailedLogin(username, client.session.clientIP);
+        return sendResponse(client.socket, "ERR\n");
+    }
+
+    // LDAP Abfrage
+    if(!ldapAuthenticate(username, password))
+    {
+        registerFailedLogin(username, client.session.clientIP);
+        return sendResponse(client.socket, "ERR\n");
+    }
+
+    // erfolg:
+    registerSuccessfulLogin(username, client.session.clientIP);
+    // session informationen updaten
+    client.session.loggedIn = true;
+    client.session.username = username;
+
+    return sendResponse(client.socket, "OK\n");
+}
+
 
 bool handleSend(ClientConnection& client, const string& spoolDirectory)
 {

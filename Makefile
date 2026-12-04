@@ -7,8 +7,8 @@ all: twmailer-server twmailer-client
 twmailer-client: client.cpp
 	$(CCOMPILER) $(CFLAGS) -o twmailer-client client.cpp
 
-twmailer-server: server.cpp
-	$(CCOMPILER) $(CFLAGS) -o twmailer-server server.cpp
+twmailer-server: server.cpp ldap_auth.cpp blacklist.cpp ldap_auth.h blacklist.h
+	$(CCOMPILER) $(CFLAGS) -o twmailer-server server.cpp ldap_auth.cpp blacklist.cpp -pthread -lldap -llber
 
 clean: 
 	rm -f twmailer-server twmailer-client
