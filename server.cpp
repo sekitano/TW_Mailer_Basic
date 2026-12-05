@@ -566,11 +566,13 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
     string response;
     size_t messageCount = 0;
 
+    bool readError = false;
     {
         lock_guard<mutex> lock(mailSpoolMutex);
 
         if (fs::exists(userDirectory))
         {
+
             while (true)
             {
                 fs::path messageFile = userDirectory / (to_string(messageCount + 1) + ".txt");
@@ -584,7 +586,8 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
 
                 if (!file)
                 {
-                    return false;
+                    readError = true;
+                    break;
                 }
 
                 string sender;
@@ -599,6 +602,12 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
                 messageCount++;
             }
         } 
+    }
+
+    if (readError) 
+    {
+        sendResponse(client.socket, "ERR\n");
+        return false;
     }
     
     string countResponse = to_string(messageCount) + "\n";

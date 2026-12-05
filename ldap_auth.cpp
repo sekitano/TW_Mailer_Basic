@@ -14,7 +14,7 @@ bool ldapAuthenticate(const string& username, const string& password)
     // password already checked before handing it to ldap, but safety check anyways to prevent anonymous login
     if(password.empty()) 
     {
-        cerr << "password can't be empty" << endl;
+        // cerr << "password can't be empty" << endl;
         return false;
     }
 
@@ -26,7 +26,7 @@ bool ldapAuthenticate(const string& username, const string& password)
     rc = ldap_initialize(&ldapHandle, ldapUri);
     if(rc != LDAP_SUCCESS)
     {
-        cerr << "ldap_init failed" << endl;
+        // cerr << "ldap_init failed" << endl;
         return false;
     }
 
@@ -35,7 +35,7 @@ bool ldapAuthenticate(const string& username, const string& password)
     rc = ldap_set_option(ldapHandle, LDAP_OPT_PROTOCOL_VERSION, &ldapVersion);
     if(rc != LDAP_OPT_SUCCESS)
     {
-        cerr << "failed to set LDAP version: " << ldap_err2string(rc) << endl;
+        // cerr << "failed to set LDAP version: " << ldap_err2string(rc) << endl;
         ldap_unbind_ext_s(ldapHandle, NULL, NULL);
         return false;
     }
@@ -45,7 +45,7 @@ bool ldapAuthenticate(const string& username, const string& password)
     rc = ldap_start_tls_s(ldapHandle, NULL, NULL);
     if(rc != LDAP_SUCCESS)
     {
-        cerr << "ldap_start_tls_s: " << ldap_err2string(rc) << endl;
+        // cerr << "ldap_start_tls_s: " << ldap_err2string(rc) << endl;
         ldap_unbind_ext_s(ldapHandle, NULL, NULL);
         return false;
     }
@@ -63,14 +63,14 @@ bool ldapAuthenticate(const string& username, const string& password)
     rc = ldap_sasl_bind_s(ldapHandle, dn.c_str(), LDAP_SASL_SIMPLE, &bindCredentials, NULL, NULL, NULL);
     if(rc != LDAP_SUCCESS)
     {
-        cerr << "LDAP bind error: " << ldap_err2string(rc) << endl;
+        // cerr << "LDAP bind error: " << ldap_err2string(rc) << endl;
         ldap_unbind_ext_s(ldapHandle, NULL, NULL);
         return false;
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
     // clean up
-    cout << "LDAP login successful" << endl;
+    // cout << "LDAP login successful" << endl;
     ldap_unbind_ext_s(ldapHandle, NULL, NULL);
 
     return true;
