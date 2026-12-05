@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <cerrno>
 #include <thread>
+#include <mutex>
+#include <system_error>
+#include <utility>
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -17,6 +20,8 @@
 using namespace std;
 namespace fs = std::filesystem;
 
+mutex mailSpoolMutex; // schützt bei gemeinsamen mail spool zugriff
+mutex logMutex; // schützt beim konsolen output
 
 struct Session
 {
@@ -43,11 +48,14 @@ bool handleList(ClientConnection& client, const string& spoolDirectory);
 bool handleRead(ClientConnection& client, const string& spoolDirectory);
 bool handleDelete(ClientConnection& client, const string& spoolDirectory);
 
+void handleClient(ClientConnection client, const string& spoolDirectory);
+
 int main (int argc, char* argv[])
 {
 
     if (argc != 3) 
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Usage: ./server <port> <mail-spool-directoryname>" << endl;
         return 1;
     }
@@ -57,6 +65,7 @@ int main (int argc, char* argv[])
 
     if (port < 1 || port > 65535)
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Invalid port number!" << endl;
         return 1;
     }
@@ -67,6 +76,7 @@ int main (int argc, char* argv[])
     }
     catch (const fs::filesystem_error& e)
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Cannot create mail spool directory: " << e.what() << endl;
         return 1;
     }
@@ -77,6 +87,7 @@ int main (int argc, char* argv[])
 
     if (serverSocket == -1)
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Error creating Socket!" << endl;
         return 1;
     }
@@ -86,18 +97,21 @@ int main (int argc, char* argv[])
     // params: für welchen socket, welche einstellung verändern (allgemeine), welche einstellung, 1, größe in bytes
     if (setsockopt(serverSocket, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == -1) // ??????
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Error setting socket options!" << endl;
         close(serverSocket);
         return 1;
     }
 
     sockaddr_in serverAddress{}; // erstellt sturktur für IPv4 addressen -> mit nullwerten initialisiert
+
     serverAddress.sin_family = AF_INET; // festgelegt dass IPv4 verwendet wird
     serverAddress.sin_addr.s_addr = INADDR_ANY; // -> hört auf alle verfügbare IPv4 schnittstelle ab
     serverAddress.sin_port = htons(port); // port wird festgelegt  ---  htons = host to network short, wandelt portnumber in richtige byte reihenfolgen für netzwerk um
 
     if (bind(serverSocket, (sockaddr*)&serverAddress, sizeof(serverAddress)) == -1) // socket an port binden, params: socket von server, netzwerkaddresse, größe der addressstruktur
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Error binding socket to port " << port << endl;
         close(serverSocket);
         return 1;
@@ -105,14 +119,18 @@ int main (int argc, char* argv[])
 
     if (listen(serverSocket, 5) == -1) // listen mode sozusagen, warten auf connection requests, 5 == warteschlange für not accepted connections
     {
+        lock_guard<mutex> lock(logMutex);
         cerr << "Error listening on socket!" << endl;
         close(serverSocket);
         return 1;
     }
 
-    cout << "TW-Mailer Server started on port " << port << endl; // wenn connection erfolgreich ist wird das geprintet
-    cout << "Waiting for client..." << endl;
-
+    {
+        lock_guard<mutex> lock(logMutex);
+        cout << "TW-Mailer Server started on port " << port << endl; // wenn connection erfolgreich ist wird das geprintet
+        cout << "Waiting for client..." << endl;
+    }
+    
     while (true) // server läuft
     {
         sockaddr_in clientAddress{};
@@ -122,6 +140,7 @@ int main (int argc, char* argv[])
 
         if (clientSocket == -1)
         {
+            lock_guard<mutex> lock(logMutex);
             cerr << "Error accepting client connection!" << endl;
             continue;
         }
@@ -130,97 +149,30 @@ int main (int argc, char* argv[])
 
         inet_ntop(AF_INET, &clientAddress.sin_addr, clientIP, sizeof(clientIP)); // IP Address von client wird in Zeichenkette umgewandelt
 
-        cout << "Client connected: " << clientIP << endl;
-
         ClientConnection client{clientSocket, "", Session{}}; // erstellen ClientConnection var, clientSocket -> socket vom verbundenen client, "" -> leerer empfangsbuffer, Session starten
         
         client.session.clientIP = clientIP;
 
-        while (true)
         {
-            string command;
-
-            if (!readLine(client, command))
-            {
-                cout << "Client closed connection or receiving failed." << endl;
-                break;
-            }
-
-            cout << "Received command: " << command << endl;
-
-            if(command != "LOGIN" && command != "QUIT" && !client.session.loggedIn)
-            {
-                cerr << "Error executing command: User not logged in!" << endl;
-
-                sendResponse(client.socket, "ERR\n");
-                break;
-            }
-
-            if (command == "SEND")
-            {
-                if (!handleSend(client, spoolDirectory))
-                {
-                    cerr << "Error handling SEND command!" << endl;
-                    break;
-                }
-            }
-
-            else if (command == "LIST")
-            {
-                if (!handleList(client, spoolDirectory))
-                {
-                    cerr << "Error handling LIST command!" << endl;
-                    break;
-                }
-            }
-
-            else if (command == "READ")
-            {
-                if (!handleRead(client, spoolDirectory))
-                {
-                    cerr << "Error handling READ command!" << endl;
-                    break;
-                }
-            }
-
-            else if (command == "DEL")
-            {
-                if (!handleDelete(client, spoolDirectory))
-                {
-                    cerr << "Error handling DEL command!" << endl;
-                    break;
-                }
-            }
-
-            else if (command == "LOGIN")
-            {
-                if(!handleLogin(client))
-                {
-                    cerr << "Error handling LOGIN command!" << endl;
-                    break;
-                }
-            }
-
-            else if (command == "QUIT")
-            {
-                cout << "Client requested to quit." << endl;
-                break;
-            }
-            else
-            {
-                cerr << "Unknown command: " << command << endl;
-
-                if (!sendResponse(client.socket, "ERR\n"))
-                {
-                    cerr << "Error sending response!" << endl;
-                    break;
-                }
-            }
+            lock_guard<mutex> lock(logMutex);
+            cout << "Client connected: " << clientIP << endl;
         }
 
-        close(clientSocket);
+        try
+        {
+            thread clientThread(handleClient, std::move(client), spoolDirectory); // für jeden Client eigenen thread starten
 
-        cout << "Client disconnected." << endl;
+            clientThread.detach(); // thread läuft unabhängig weiter
+        }
+        catch(const system_error& e)
+        {
+            lock_guard<mutex> lock(logMutex);
+
+            cerr << "Error creating client thread: " << e.what() << endl;
+
+            close(clientSocket);
+        }
+
     }
 
     close(serverSocket);
@@ -228,6 +180,115 @@ int main (int argc, char* argv[])
     return 0;
 }
 
+void handleClient(ClientConnection client, const string& spoolDirectory)
+{
+    while (true)
+    {
+        string command;
+
+        if (!readLine(client, command))
+        {
+            lock_guard<mutex> lock(logMutex);
+            cout << "Client closed connection or receiving failed." << endl;
+            break;
+        }
+
+        {
+            lock_guard<mutex> lock(logMutex);
+            cout << "Received command: " << command << endl;
+        }
+        
+        if(command != "LOGIN" && command != "QUIT" && !client.session.loggedIn)
+        {
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error executing command: User not logged in!" << endl;
+            }
+
+            sendResponse(client.socket, "ERR\n");
+            break;
+        }
+
+        if (command == "SEND")
+        {
+            if (!handleSend(client, spoolDirectory))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error handling SEND command!" << endl;
+                break;
+            }
+        }
+
+        else if (command == "LIST")
+        {
+            if (!handleList(client, spoolDirectory))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error handling LIST command!" << endl;
+                break;
+            }
+        }
+
+        else if (command == "READ")
+        {
+            if (!handleRead(client, spoolDirectory))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error handling READ command!" << endl;
+                break;
+            }
+        }
+
+        else if (command == "DEL")
+        {
+            if (!handleDelete(client, spoolDirectory))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error handling DEL command!" << endl;
+                break;
+            }
+        }
+
+        else if (command == "LOGIN")
+        {
+            if(!handleLogin(client))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error handling LOGIN command!" << endl;
+                break;
+            }
+        }
+
+        else if (command == "QUIT")
+        {
+            lock_guard<mutex> lock(logMutex);
+            cout << "Client requested to quit." << endl;
+            break;
+        }
+        else
+        {
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Unknown command: " << command << endl;
+            }
+            
+
+            if (!sendResponse(client.socket, "ERR\n"))
+            {
+                lock_guard<mutex> lock(logMutex);
+                cerr << "Error sending response!" << endl;
+                break;
+            }
+        }
+    }
+
+    close(client.socket);
+
+    {
+        lock_guard<mutex> lock(logMutex);
+        cout << "Client disconnected." << endl;
+    }
+}
 
 bool sendAll(int clientSocket, const string& data)
 {
@@ -340,7 +401,11 @@ bool handleLogin(ClientConnection& client)
 
     if(client.session.loggedIn)
     {
-        cerr << "Error using LOGIN command, User already logged in!" << endl;
+        {
+            lock_guard<mutex> lock(logMutex);
+            cerr << "Error using LOGIN command, User already logged in!" << endl;
+        }
+
         return sendResponse(client.socket, "ERR\n");
     }
 
@@ -353,7 +418,11 @@ bool handleLogin(ClientConnection& client)
     // Prüfen ob der Username gültig ist
     if (!isValidUsername(username))
     {
-        cerr << "Invalid Username." << endl;
+        {
+            lock_guard<mutex> lock(logMutex);
+            cerr << "Invalid Username." << endl;
+        }
+        
         registerFailedLogin(username, client.session.clientIP);
         return sendResponse(client.socket, "ERR\n");
     }
@@ -412,52 +481,74 @@ bool handleSend(ClientConnection& client, const string& spoolDirectory)
     {
         return sendResponse(client.socket, "ERR\n");
     }
+    
+    bool success = true;
+    string errorMessage;
 
-    fs::path userDirectory = fs::path(spoolDirectory) / receiver;
-
-    try
     {
-        fs::create_directories(userDirectory);
+        lock_guard<mutex> lock(mailSpoolMutex);
+
+        fs::path userDirectory = fs::path(spoolDirectory) / receiver;
+
+        try
+        {
+            fs::create_directories(userDirectory);
+        }
+        catch (const fs::filesystem_error& e)
+        {
+            success = false;
+            errorMessage = e.what();
+        }
+
+        if (success)
+        {
+            size_t messageNumber = 1;
+
+            while (fs::exists(userDirectory / (to_string(messageNumber) + ".txt")))
+            {
+                messageNumber++;
+            }
+
+            fs::path messageFile = userDirectory / (to_string(messageNumber) + ".txt");
+
+            ofstream file(messageFile);
+
+            if (!file)
+            {
+                success = false;
+                errorMessage = "Error creating message file!";
+            }
+
+            else
+            {
+                file << "Sender: " << sender << "\n";
+                file << "Receiver: " << receiver << "\n";
+                file << "Subject: " << subject << "\n";
+                file << message;
+
+                file.close();
+
+                if (!file)
+                {
+                    success = false;
+                    errorMessage = "Error writing message file!";
+                    fs::remove(messageFile);
+                }
+            }
+        } 
     }
-    catch (const fs::filesystem_error& e)
+
+    if (!success)
     {
-        cerr << "Cannot create user directory: " << e.what() << endl;
-        return sendResponse(client.socket, "ERR\n");
-    }
+        {
+            lock_guard<mutex> lock(logMutex);
+            cerr << errorMessage << endl;
+        }
 
-    size_t messageNumber = 1;
-
-    while (fs::exists(userDirectory / (to_string(messageNumber) + ".txt")))
-    {
-        messageNumber++;
-    }
-
-    fs::path messageFile = userDirectory / (to_string(messageNumber) + ".txt");
-
-    ofstream file(messageFile);
-
-    if (!file)
-    {
-        cerr << "Cannot create message file!" << endl;
-        return sendResponse(client.socket, "ERR\n");
-    }
-
-    file << "Sender: " << sender << "\n";
-    file << "Receiver: " << receiver << "\n";
-    file << "Subject: " << subject << "\n";
-    file << message;
-
-    file.close();
-
-    if (!file)
-    {
-        cerr << "Error writing message file!" << endl;
-        fs::remove(messageFile);
         return sendResponse(client.socket, "ERR\n");
     }
 
     return sendResponse(client.socket, "OK\n");
-
 }
 
 bool handleList(ClientConnection& client, const string& spoolDirectory)
@@ -472,42 +563,44 @@ bool handleList(ClientConnection& client, const string& spoolDirectory)
 
     fs::path userDirectory = fs::path(spoolDirectory) / username;
 
-    if (!fs::exists(userDirectory))
-    {
-        return sendResponse(client.socket, "0\n");
-    }
-
     string response;
     size_t messageCount = 0;
 
-    while (true)
     {
-        fs::path messageFile = userDirectory / (to_string(messageCount + 1) + ".txt");
+        lock_guard<mutex> lock(mailSpoolMutex);
 
-        if (!fs::exists(messageFile))
+        if (fs::exists(userDirectory))
         {
-            break;
-        }
+            while (true)
+            {
+                fs::path messageFile = userDirectory / (to_string(messageCount + 1) + ".txt");
 
-        ifstream file(messageFile);
+                if (!fs::exists(messageFile))
+                {
+                    break;
+                }
 
-        if (!file)
-        {
-            return false;
-        }
+                ifstream file(messageFile);
 
-        string sender;
-        string receiver;
-        string subject;
+                if (!file)
+                {
+                    return false;
+                }
 
-        getline(file, sender);
-        getline(file, receiver);
-        getline(file, subject);
+                string sender;
+                string receiver;
+                string subject;
 
-        response += subject + "\n";
-        messageCount++;
+                getline(file, sender);
+                getline(file, receiver);
+                getline(file, subject);
+
+                response += subject + "\n";
+                messageCount++;
+            }
+        } 
     }
-
+    
     string countResponse = to_string(messageCount) + "\n";
 
     return sendResponse(client.socket, countResponse + response);
@@ -552,34 +645,53 @@ bool handleRead(ClientConnection& client, const string& spoolDirectory)
         return sendResponse(client.socket, "ERR\n");
     }
 
-    fs::path messageFile = fs::path(spoolDirectory) / username / (to_string(messageNumber) + ".txt");
-
-    if (!fs::exists(messageFile))
-    {
-        return sendResponse(client.socket, "ERR\n");
-    }
-
-    ifstream file(messageFile);
-
-    if (!file)
-    {
-        return sendResponse(client.socket, "ERR\n");
-    }
-
     string response = "OK\n";
-    string line;
+    
+    bool readError = false;
 
-    while (getline(file, line))
     {
-        response += line + "\n";
-    }
+        lock_guard<mutex> lock(mailSpoolMutex);
 
-    if (file.bad())
+        fs::path messageFile = fs::path(spoolDirectory) / username / (to_string(messageNumber) + ".txt");
+
+        if (!fs::exists(messageFile))
+        {
+            readError = true;
+        }
+
+        else
+        {
+            ifstream file(messageFile);
+
+            if (!file)
+            {
+                readError = true;
+            }
+            else
+            {
+                string line;
+
+                while (getline(file, line))
+                {
+                    response += line + "\n";
+                }
+
+                if (file.bad())
+                {
+                    readError = true;
+                }
+                else
+                {
+                    response += ".\n";
+                }
+            }
+        }
+    }
+    
+    if (readError)
     {
         return sendResponse(client.socket, "ERR\n");
     }
-
-    response += ".\n";
 
     return sendResponse(client.socket, response);
 }
@@ -623,43 +735,67 @@ bool handleDelete(ClientConnection& client, const string& spoolDirectory)
         return sendResponse(client.socket, "ERR\n");
     }
 
-    fs::path userDirectory = fs::path(spoolDirectory) / username;
+    bool success = true;
+    string errorMessage;
 
-    if (!fs::exists(userDirectory))
     {
-        return sendResponse(client.socket, "ERR\n");
-    }
+        lock_guard<mutex> lock(mailSpoolMutex);
 
-    fs::path messageFile = userDirectory / (to_string(messageNumber) + ".txt");
+         fs::path userDirectory = fs::path(spoolDirectory) / username;
 
-    if (!fs::exists(messageFile))
-    {
-        return sendResponse(client.socket, "ERR\n");
-    }
-
-    try
-    {
-        size_t messageCount = 0;
-
-        while (fs::exists(userDirectory / (to_string(messageCount + 1) + ".txt")))
+        if (!fs::exists(userDirectory))
         {
-            messageCount++;
+            success = false;
         }
 
-        fs::remove(messageFile);
-
-        for (size_t i = messageNumber + 1; i <= messageCount; i++)
+        if (success)
         {
-            fs::path oldFile = userDirectory / (to_string(i) + ".txt");
+            fs::path messageFile = userDirectory / (to_string(messageNumber) + ".txt");
 
-            fs::path newFile = userDirectory / (to_string(i - 1) + ".txt");
+            if (!fs::exists(messageFile))
+            {
+                success = false;
+            }
 
-            fs::rename(oldFile, newFile);
+            else
+            {
+                try
+                {
+                    size_t messageCount = 0;
+
+                    while (fs::exists(userDirectory / (to_string(messageCount + 1) + ".txt")))
+                    {
+                        messageCount++;
+                    }
+
+                    fs::remove(messageFile);
+
+                    for (size_t i = messageNumber + 1; i <= messageCount; i++)
+                    {
+                        fs::path oldFile = userDirectory / (to_string(i) + ".txt");
+
+                        fs::path newFile = userDirectory / (to_string(i - 1) + ".txt");
+
+                        fs::rename(oldFile, newFile);
+                    }
+                }
+                catch (const fs::filesystem_error& e)
+                {
+                    success = false;
+                    errorMessage = e.what();
+                }
+            }         
         }
     }
-    catch (const fs::filesystem_error& e)
+
+    if (!success)
     {
-        cerr << "Error deleting message: " << e.what() << endl;
+        if (!errorMessage.empty())
+        {
+            lock_guard<mutex> lock(logMutex);
+            cerr << "Error deleting message: " << errorMessage << endl;
+        }
+
         return sendResponse(client.socket, "ERR\n");
     }
 

@@ -25,6 +25,7 @@ bool readInput(string& input);
 bool readUsername(string& input);
 bool readMessageNumber(string& input);
 
+bool handleLogin (Connection& connection);
 bool handleSend(Connection& connection);
 bool handleList(Connection& connection);
 bool handleRead(Connection& connection);
@@ -101,7 +102,11 @@ int main (int argc, char* argv[])
 
         bool connectionOk = true; // handle functions only return false if a connection error / problem with the server happens
 
-        if (command == "SEND")
+        if (command == "LOGIN")
+        {
+            connectionOk = handleLogin(connection);
+        }
+        else if (command == "SEND")
         {
             connectionOk = handleSend(connection);
         }
@@ -152,7 +157,7 @@ int main (int argc, char* argv[])
 
 void printHelp()
 {
-    cout << "Commands: SEND, LIST, READ, DEL, QUIT, HELP" << endl;
+    cout << "Commands: LOGIN, SEND, LIST, READ, DEL, QUIT, HELP" << endl;
 }
 
 bool readInput(string& input)
