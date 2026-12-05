@@ -430,8 +430,18 @@ bool handleLogin(ClientConnection& client)
     // LDAP Abfrage
     if(!ldapAuthenticate(username, password))
     {
+        {
+            lock_guard<mutex> lock(logMutex);
+            cerr << "LDAP login failed." << endl;
+        }
+
         registerFailedLogin(username, client.session.clientIP);
         return sendResponse(client.socket, "ERR\n");
+    }
+
+    {
+        lock_guard<mutex> lock(logMutex);
+        cout << "LDAP login successful!" << endl;
     }
 
     // erfolg:

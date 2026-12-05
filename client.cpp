@@ -350,6 +350,34 @@ bool handleRead(Connection& connection)
     return true;
 }
 
+bool handleLogin(Connection& connection)
+{
+    string username;
+    string password;
+
+    cout << "Username: " << flush;
+
+    if (!readUsername(username))
+    {
+        return true;
+    }
+
+    cout << "Password: " << flush;
+    if (!readInput(password))
+    {
+        return true;
+    }
+
+    string request = "LOGIN\n" + username + "\n" + password + "\n";
+
+    if (!sendAll(connection.socket, request))
+    {
+        return false;
+    }
+
+    return printOkOrError(connection);
+}
+
 // DEL\n<Username>\n<Message-Number>\n 
 // server responds with OK\n or ERR\n
 bool handleDelete(Connection& connection)
