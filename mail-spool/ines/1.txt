@@ -1,4 +1,0 @@
-Sender: ella
-Receiver: ines
-Subject: resent
-hi
